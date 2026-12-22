@@ -1,0 +1,101 @@
+# Common diagnostics for every ESPHome device.
+#
+# Adds: Heap Free, Heap Largest Block, Reset Reason, Boot Count, Uptime and a
+# "Low Memory" problem sensor. One Home Assistant automation watches these
+# entities on every device (see ha/esphome-diagnostics-automation.yaml in this repo).
+#
+# Use it from the esphome-common submodule (path "common" in the project):
+#   packages:
+#     diag: !include common/diagnostics.yaml
+#
+# Override any default below in the device's own substitutions:, e.g.
+#   substitutions:
+#     diag_heap_alert_pct: "70"
+
+substitutions:
+  # Low Memory turns on when free heap OR largest free block drops below this
+  # percentage of its value when the baseline was taken
+  diag_heap_alert_pct: "50"
+  # baseline taken this long after boot (start-up allocations done)
+  diag_baseline_delay: 10min
+  # prefix for the entity names: "" for devices using friendly_name, or
+  # "${friendly_name} " for older configs that put it in every name
+  diag_prefix: ""
+
+debug:
+  update_interval: 60s
+
+globals:
+  # restarts since this package was added, kept in flash
+  - id: diag_boot_count
+    type: uint32_t
+    restore_value: true
+    initial_value: "0"
+  - id: diag_heap_base
+    type: float
+    initial_value: "NAN"
+  - id: diag_block_base
+    type: float
+    initial_value: "NAN"
+
+esphome:
+  on_boot:
+    - priority: -10
+      then:
+        - lambda: |-
+            id(diag_boot_count) += 1;
+            // write now, not after flash_write_interval: count quick reboot loops too
+            global_preferences->sync();
+            id(diag_boot_count_sensor).publish_state(id(diag_boot_count));
+    - priority: -100
+      then:
+        - delay: ${diag_baseline_delay}
+        - lambda: |-
+            id(diag_heap_base) = id(diag_heap_free).state;
+            id(diag_block_base) = id(diag_heap_block).state;
+            ESP_LOGI("diag", "heap baseline: free %.0f, largest block %.0f, alert below %s%%",
+                     id(diag_heap_base), id(diag_block_base), "${diag_heap_alert_pct}");
+
+sensor:
+  - platform: debug
+    free:
+      id: diag_heap_free
+      name: "${diag_prefix}Heap Free"
+      entity_category: diagnostic
+    block:
+      id: diag_heap_block
+      name: "${diag_prefix}Heap Largest Block"
+      entity_category: diagnostic
+  - platform: template
+    id: diag_boot_count_sensor
+    name: "${diag_prefix}Boot Count"
+    icon: mdi:restart
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    state_class: total_increasing
+    lambda: return id(diag_boot_count);
+    update_interval: 60min
+  - platform: uptime
+    id: diag_uptime
+    name: "${diag_prefix}Uptime"
+    entity_category: diagnostic
+    update_interval: 60s
+
+text_sensor:
+  - platform: debug
+    reset_reason:
+      id: diag_reset_reason
+      name: "${diag_prefix}Reset Reason"
+      entity_category: diagnostic
+
+binary_sensor:
+  - platform: template
+    id: diag_low_memory
+    name: "${diag_prefix}Low Memory"
+    device_class: problem
+    entity_category: diagnostic
+    lambda: |-
+      const float pct = ${diag_heap_alert_pct} / 100.0f;
+      if (std::isnan(id(diag_heap_base))) return false;   // no baseline yet
+      return id(diag_heap_free).state < id(diag_heap_base) * pct ||
+             id(diag_heap_block).state < id(diag_block_base) * pct;

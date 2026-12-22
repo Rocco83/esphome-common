@@ -1,6 +1,17 @@
-# esphome-mcp-tools
+# esphome-common
 
-Portable I2C / MCP23017 diagnostics for ESPHome, shared across projects as a git submodule.
+Shared ESPHome code for my projects, used as a git submodule. Each project
+includes only the files it needs:
+
+- **MCP23017 / I2C tools** (`mcp_tools.h`, `mcp_tools.yaml`): only projects with MCP23017 expanders
+- **Diagnostics** (`diagnostics.yaml`): every device - heap, reset reason, boot count, uptime, low memory
+- **Home Assistant** (`ha/`): the automation that watches the diagnostics on every device
+
+Formerly `esphome-mcp-tools` (GitHub redirects the old URL).
+
+## MCP23017 / I2C tools
+
+Portable I2C / MCP23017 diagnostics.
 
 - `mcp_tools.h`: `dump_mcp23017()`, `i2c_scan()`, and `McpHealth`, a register health
   monitor (IPOL set, IODIR/IOCON drift, output readback, NACK)
@@ -10,7 +21,7 @@ Portable I2C / MCP23017 diagnostics for ESPHome, shared across projects as a git
 ## Use
 
 ```sh
-git submodule add https://github.com/Rocco83/esphome-mcp-tools.git mcp_tools
+git submodule add https://github.com/Rocco83/esphome-common.git mcp_tools
 ```
 
 ```yaml
@@ -86,3 +97,43 @@ git submodule update --remote mcp_tools && git add mcp_tools && git commit -m "B
 
 Clone a project with `git clone --recurse-submodules`, or run
 `git submodule update --init` afterwards.
+
+## Diagnostics
+
+```sh
+git submodule add https://github.com/Rocco83/esphome-common.git common
+```
+
+(projects that already have the submodule as `mcp_tools` use that path instead)
+
+```yaml
+packages:
+  diag: !include common/diagnostics.yaml
+```
+
+| Entity | What |
+|---|---|
+| Heap Free, Heap Largest Block | `debug` sensors, every 60 s |
+| Reset Reason | why the last restart happened (power-on, watchdog, brownout, OTA, ...) |
+| Boot Count | restarts since the package was added, kept in flash (written at once, so reboot loops are counted) |
+| Uptime | seconds |
+| Low Memory | problem sensor: on when free heap **or** largest block falls below `diag_heap_alert_pct` % of its value `diag_baseline_delay` after boot |
+
+Defaults, overridable in the device's own `substitutions:`:
+
+| Substitution | Default | Meaning |
+|---|---|---|
+| `diag_heap_alert_pct` | `"50"` | Low Memory threshold, % of the baseline |
+| `diag_baseline_delay` | `10min` | when the baseline is taken after boot |
+| `diag_prefix` | `""` | prefix for entity names (`"${friendly_name} "` for configs that put the name in every entity) |
+
+A device that already defines its own heap / reset reason / uptime sensors
+must drop them when it includes the package (duplicate entities).
+
+## Home Assistant: ha/esphome-diagnostics-automation.yaml
+
+One automation for every device using `diagnostics.yaml` (entities found by
+suffix: `_low_memory`, `_boot_count`, `_uptime`, `_reset_reason`,
+`_heap_free`, `_heap_largest_block`). It notifies on Low Memory and on
+unexpected restarts (OTA restarts and Home Assistant restarts are skipped).
+Paste it in Settings > Automations > Edit in YAML and set the notify action.

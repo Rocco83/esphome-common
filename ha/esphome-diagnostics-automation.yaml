@@ -1,0 +1,66 @@
+# Home Assistant automation for the esphome-common diagnostics package.
+# Paste in Settings > Automations > (new) > Edit in YAML, then set the
+# notify action (notify.notify by default) to your phone/notifier.
+#
+# Works on every device that includes diagnostics.yaml, found by entity_id
+# suffix: no list to maintain. Alerts on:
+#  - Low Memory turning on (threshold per device, default 50% of baseline)
+#  - an unexpected restart: Boot Count comes back after the device was
+#    unavailable and its Uptime is short. Restarts caused by an OTA update
+#    are skipped; a Home Assistant restart is not reported (Uptime is long).
+alias: ESPHome diagnostics alerts
+description: Low memory and unexpected restarts on every ESPHome device
+mode: queued
+max: 25
+trace:
+  stored_traces: 5
+triggers:
+  - trigger: event
+    event_type: state_changed
+conditions:
+  - condition: template
+    value_template: >-
+      {% set e = trigger.event.data.entity_id %}
+      {% set n = trigger.event.data.new_state %}
+      {% set o = trigger.event.data.old_state %}
+      {{ n is not none and o is not none and
+         ((e.startswith('binary_sensor.') and e.endswith('_low_memory')
+           and n.state == 'on' and o.state != 'on') or
+          (e.startswith('sensor.') and e.endswith('_boot_count')
+           and o.state in ['unavailable', 'unknown']
+           and n.state not in ['unavailable', 'unknown'])) }}
+actions:
+  - variables:
+      entity: "{{ trigger.event.data.entity_id }}"
+      dev_id: "{{ device_id(entity) }}"
+      dev: "{{ device_attr(dev_id, 'name_by_user') or device_attr(dev_id, 'name') or entity }}"
+      kind: "{{ 'memory' if entity.endswith('_low_memory') else 'restart' }}"
+  - if:
+      - condition: template
+        value_template: "{{ kind == 'restart' }}"
+    then:
+      # let Uptime and Reset Reason arrive after the reconnect
+      - delay: "00:01:30"
+      - variables:
+          uptime_e: "{{ device_entities(dev_id) | select('search', '_uptime$') | select('search', '^sensor\\.') | first | default('') }}"
+          reason_e: "{{ device_entities(dev_id) | select('search', '_reset_reason$') | first | default('') }}"
+          uptime: "{{ states(uptime_e) | float(-1) if uptime_e else -1 }}"
+          reason: "{{ states(reason_e) if reason_e else 'n/d' }}"
+      - condition: template
+        value_template: "{{ 0 <= uptime < 900 and 'ota' not in reason | lower }}"
+      - action: notify.notify
+        data:
+          title: "{{ dev }}: restart"
+          message: >-
+            {{ dev }} restarted ({{ reason }}), boot #{{ states(entity) }},
+            up {{ uptime | int }} s.
+    else:
+      - variables:
+          free_e: "{{ device_entities(dev_id) | select('search', '_heap_free$') | first | default('') }}"
+          block_e: "{{ device_entities(dev_id) | select('search', '_heap_largest_block$') | first | default('') }}"
+      - action: notify.notify
+        data:
+          title: "{{ dev }}: low memory"
+          message: >-
+            {{ dev }} low memory: free {{ states(free_e) }} B,
+            largest block {{ states(block_e) }} B.

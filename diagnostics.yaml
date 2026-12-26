@@ -1,8 +1,8 @@
 # Common diagnostics for every ESPHome device.
 #
 # Adds: Heap Free, Heap Largest Block, Reset Reason, Boot Count, Uptime and a
-# "Low Memory" problem sensor. One Home Assistant automation watches these
-# entities on every device (see ha/esphome-diagnostics-automation.yaml in this repo).
+# "Low Memory" problem sensor. Two Home Assistant blueprints watch these
+# entities on every device (see ha/ in this repo).
 #
 # Use it from the esphome-common submodule (path "common" in the project):
 #   packages:

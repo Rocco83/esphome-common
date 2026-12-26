@@ -5,7 +5,7 @@ includes only the files it needs:
 
 - **MCP23017 / I2C tools** (`mcp_tools.h`, `mcp_tools.yaml`): only projects with MCP23017 expanders
 - **Diagnostics** (`diagnostics.yaml`): every device - heap, reset reason, boot count, uptime, low memory
-- **Home Assistant** (`ha/`): the automation that watches the diagnostics on every device
+- **Home Assistant** (`ha/`): the blueprints that watch the diagnostics on every device
 
 Formerly `esphome-mcp-tools` (GitHub redirects the old URL).
 
@@ -130,10 +130,17 @@ Defaults, overridable in the device's own `substitutions:`:
 A device that already defines its own heap / reset reason / uptime sensors
 must drop them when it includes the package (duplicate entities).
 
-## Home Assistant: ha/esphome-diagnostics-automation.yaml
+## Home Assistant: blueprints in ha/
 
-One automation for every device using `diagnostics.yaml` (entities found by
-suffix: `_low_memory`, `_boot_count`, `_uptime`, `_reset_reason`,
-`_heap_free`, `_heap_largest_block`). It notifies on Low Memory and on
-unexpected restarts (OTA restarts and Home Assistant restarts are skipped).
-Paste it in Settings > Automations > Edit in YAML and set the notify action.
+| Blueprint | Runs your actions when |
+|---|---|
+| `esphome_unexpected_restart.yaml` | a device restarts (OTA restarts are skipped if it exposes Reset Reason) |
+| `esphome_low_memory.yaml` | Low Memory turns on |
+
+Each one covers every device using `diagnostics.yaml`: entities are found by
+suffix (`_uptime`, `_reset_reason`, `_low_memory`, `_heap_free`,
+`_heap_largest_block`, and `_mcp_ultimo_riavvio` where present).
+
+Import the file's GitHub URL in Settings > Automations > Blueprints and set the
+actions. Home Assistant does not update blueprints by itself: after a change
+here, use "Re-import blueprint".

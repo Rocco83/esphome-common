@@ -1,0 +1,51 @@
+blueprint:
+  name: ESPHome low memory
+  description: >-
+    Runs your actions when Low Memory turns on for any ESPHome device that
+    includes diagnostics.yaml. Devices are found by entity suffix: no list to
+    maintain. The threshold is set per device in the firmware.
+
+
+    Variables available in the actions: board_name, free_memory, largest_block
+    (both in bytes).
+  domain: automation
+  source_url: https://github.com/Rocco83/esphome-common/blob/main/ha/esphome_low_memory.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    notify_actions:
+      name: Actions
+      description: What to do when a device is low on memory, usually a notification.
+      selector:
+        action:
+
+mode: parallel
+max: 25
+
+triggers:
+  - trigger: event
+    event_type: state_changed
+
+conditions:
+  - condition: template
+    value_template: >-
+      {% set entity_id = trigger.event.data.entity_id %}
+      {% set old_state = trigger.event.data.old_state %}
+      {% set new_state = trigger.event.data.new_state %}
+      {{ entity_id.endswith('_low_memory')
+         and old_state is not none
+         and new_state is not none
+         and old_state.state != 'on'
+         and new_state.state == 'on' }}
+  - condition: template
+    value_template: "{{ trigger.event.data.entity_id in integration_entities('esphome') }}"
+
+actions:
+  - variables:
+      board_id: "{{ device_id(trigger.event.data.entity_id) }}"
+      board_name: "{{ device_attr(board_id, 'name_by_user') or device_attr(board_id, 'name') }}"
+      free_memory_sensor: "{{ device_entities(board_id) | select('search', '_heap_free$') | first | default('') }}"
+      free_memory: "{{ states(free_memory_sensor) if free_memory_sensor else 'n/a' }}"
+      largest_block_sensor: "{{ device_entities(board_id) | select('search', '_heap_largest_block$') | first | default('') }}"
+      largest_block: "{{ states(largest_block_sensor) if largest_block_sensor else 'n/a' }}"
+  - sequence: !input notify_actions

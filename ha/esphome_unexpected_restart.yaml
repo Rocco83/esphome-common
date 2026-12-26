@@ -1,0 +1,65 @@
+blueprint:
+  name: ESPHome unexpected restart
+  description: >-
+    Runs your actions when any ESPHome device restarts. Devices are
+    found by entity suffix: no list to maintain. Restarts caused by an OTA
+    update are skipped when the device exposes Reset Reason.
+
+
+    Variables available in the actions: board_name, reset_reason, uptime_s,
+    chip_fault (MCP23017 fault behind the restart, empty if none).
+  domain: automation
+  source_url: https://github.com/Rocco83/esphome-common/blob/main/ha/esphome_unexpected_restart.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    notify_actions:
+      name: Actions
+      description: What to do when a device restarts, usually a notification.
+      selector:
+        action:
+
+# Not queued: after a power cut every device waits 90 s at the same time.
+mode: parallel
+max: 25
+
+triggers:
+  - trigger: event
+    event_type: state_changed
+
+conditions:
+  # The device came back and has been running for less than 5 minutes.
+  # After a Home Assistant restart Uptime is long, so nothing is reported.
+  - condition: template
+    value_template: >-
+      {% set entity_id = trigger.event.data.entity_id %}
+      {% set old_state = trigger.event.data.old_state %}
+      {% set new_state = trigger.event.data.new_state %}
+      {{ entity_id.endswith('_uptime')
+         and old_state is not none
+         and new_state is not none
+         and old_state.state in ['unavailable', 'unknown']
+         and 0 <= new_state.state | float(-1) < 300 }}
+  - condition: template
+    value_template: "{{ trigger.event.data.entity_id in integration_entities('esphome') }}"
+
+actions:
+  # Let the other entities arrive after the reconnect.
+  - delay: "00:01:30"
+  - variables:
+      board_id: "{{ device_id(trigger.event.data.entity_id) }}"
+      board_name: "{{ device_attr(board_id, 'name_by_user') or device_attr(board_id, 'name') }}"
+      uptime_s: "{{ states(trigger.event.data.entity_id) | int(0) }}"
+      reset_reason_sensor: "{{ device_entities(board_id) | select('search', '_reset_reason$') | first | default('') }}"
+      reset_reason: "{{ states(reset_reason_sensor) if reset_reason_sensor else 'n/a' }}"
+      chip_fault_sensor: "{{ device_entities(board_id) | select('search', '_mcp_ultimo_riavvio$') | first | default('') }}"
+      last_chip_fault: "{{ states(chip_fault_sensor) | trim if chip_fault_sensor else '' }}"
+      # The text stays on the device after later restarts, so only a recent
+      # one explains this restart. It starts with its date.
+      chip_fault: >-
+        {% set fault_time = strptime(last_chip_fault[:16], '%Y-%m-%d %H:%M', none) %}
+        {{ last_chip_fault if fault_time is not none
+           and now().replace(tzinfo=none) - fault_time < timedelta(minutes=10) else '' }}
+  - condition: template
+    value_template: "{{ 'ota' not in reset_reason | lower }}"
+  - sequence: !input notify_actions

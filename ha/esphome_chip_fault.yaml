@@ -1,0 +1,62 @@
+blueprint:
+  name: ESPHome chip fault
+  description: >-
+    Runs your actions when the MCP23017 register monitor of any ESPHome device
+    reports a fault lasting 90 seconds. Devices are found by entity suffix: no
+    list to maintain. A fault still present after a restart of the device or
+    of Home Assistant is reported again.
+
+
+    Variables available in the actions: board_name, fault_detail (register
+    dump), inputs_inverted (true when input polarity is affected),
+    unresponsive_chips (addresses, empty if none).
+  domain: automation
+  source_url: https://github.com/Rocco83/esphome-common/blob/main/ha/esphome_chip_fault.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    notify_actions:
+      name: Actions
+      description: What to do when a chip has a fault, usually a notification.
+      selector:
+        action:
+
+mode: parallel
+max: 25
+
+triggers:
+  - trigger: event
+    event_type: state_changed
+
+conditions:
+  - condition: template
+    value_template: >-
+      {% set entity_id = trigger.event.data.entity_id %}
+      {% set old_state = trigger.event.data.old_state %}
+      {% set new_state = trigger.event.data.new_state %}
+      {{ entity_id.endswith('_mcp_ipol_corrupted')
+         and old_state is not none
+         and new_state is not none
+         and old_state.state != 'on'
+         and new_state.state == 'on' }}
+  - condition: template
+    value_template: "{{ trigger.event.data.entity_id in integration_entities('esphome') }}"
+
+actions:
+  # The monitor polls every 30 s: skip a single bad read.
+  - delay: "00:01:30"
+  - condition: template
+    value_template: "{{ is_state(trigger.event.data.entity_id, 'on') }}"
+  - variables:
+      board_id: "{{ device_id(trigger.event.data.entity_id) }}"
+      board_name: "{{ device_attr(board_id, 'name_by_user') or device_attr(board_id, 'name') }}"
+      fault_detail_sensor: "{{ device_entities(board_id) | select('search', '_mcp_ipol_detail$') | first | default('') }}"
+      fault_detail: "{{ states(fault_detail_sensor) | trim if fault_detail_sensor else 'n/a' }}"
+      inputs_inverted: "{{ 'IPOL' in fault_detail }}"
+      unresponsive_chips: >-
+        {{ device_entities(board_id)
+           | select('search', '_mcp23017_0x[0-9a-f]+_status$')
+           | reject('is_state', 'on')
+           | map('regex_findall_index', '0x[0-9a-f]+')
+           | sort | join(', ') }}
+  - sequence: !input notify_actions

@@ -4,7 +4,7 @@ Shared ESPHome code for my projects, used as a git submodule. Each project
 includes only the files it needs:
 
 - **MCP23017 / I2C tools** (`mcp_tools.h`, `mcp_tools.yaml`): only projects with MCP23017 expanders
-- **Diagnostics** (`diagnostics.yaml`): every device - heap, reset reason, boot count, uptime, low memory
+- **Diagnostics** (`diagnostics.yaml`): every device - heap, reset reason, boot count, uptime, component error, low memory
 - **Home Assistant** (`ha/`): the blueprints that watch the diagnostics on every device
 
 Formerly `esphome-mcp-tools` (GitHub redirects the old URL).
@@ -117,6 +117,7 @@ packages:
 | Reset Reason | why the last restart happened (power-on, watchdog, brownout, OTA, ...) |
 | Boot Count | restarts since the package was added, kept in flash (written at once, so reboot loops are counted) |
 | Uptime | seconds |
+| Component Error | problem sensor: on when any component is in error, e.g. a chip that did not answer at boot; the boot log says which |
 | Low Memory | problem sensor: on when free heap **or** largest block falls below `diag_heap_alert_pct` % of its value `diag_baseline_delay` after boot |
 
 Defaults, overridable in the device's own `substitutions:`:

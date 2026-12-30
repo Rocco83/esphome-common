@@ -1,8 +1,9 @@
 # Common diagnostics for every ESPHome device.
 #
-# Adds: Heap Free, Heap Largest Block, Reset Reason, Boot Count, Uptime and a
-# "Low Memory" problem sensor. Two Home Assistant blueprints watch these
-# entities on every device (see ha/ in this repo).
+# Adds: Heap Free, Heap Largest Block, Reset Reason, Boot Count, Uptime and the
+# "Component Error" and "Low Memory" problem sensors. Two Home Assistant
+# blueprints watch these entities on every device (see ha/ in this repo), except
+# Component Error, which has no blueprint yet.
 #
 # Use it from the esphome-common submodule (path "common" in the project):
 #   packages:
@@ -89,6 +90,15 @@ text_sensor:
       entity_category: diagnostic
 
 binary_sensor:
+  # On when any component is in error, e.g. an I2C chip that did not answer at
+  # boot: ESPHome then ignores it until the next reboot, even if it recovers.
+  # The boot log says which component.
+  - platform: template
+    id: diag_component_error
+    name: "${diag_prefix}Component Error"
+    device_class: problem
+    entity_category: diagnostic
+    lambda: return (App.get_app_state() & STATUS_LED_ERROR) != 0;
   - platform: template
     id: diag_low_memory
     name: "${diag_prefix}Low Memory"

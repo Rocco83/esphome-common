@@ -1,7 +1,7 @@
 # Reusable I2C / MCP23017 diagnostics — YAML glue for mcp_tools.h
 #
-# Provides SCRIPTS ONLY. Buttons live in the project file, because how many
-# MCPs you have and at which addresses is project specific.
+# Provides scripts and a clean-up at boot. Buttons live in the project file,
+# because how many MCPs you have and at which addresses is project specific.
 #
 # In the project file:
 #
@@ -42,6 +42,7 @@
 # Both files are project agnostic; share them as a git submodule.
 #
 # Provides:
+#   at boot clean_leftovers() on ${mcp_addrs}, before the MCP components start
 #   script  dump_mcp23017_registers(addr)   full register dump of any MCP23017
 #   script  i2c_bus_scan                    probe 0x08..0x77
 #   script  mcp_health_check                health of every chip in ${mcp_addrs}
@@ -61,8 +62,15 @@
 
 substitutions:
   i2c_id: bus_i2c
-  # Chips the health check and the guard act on. Override per project.
+  # Chips the boot clean-up, the health check and the guard act on. Override per project.
   mcp_addrs: "0x20"
+
+esphome:
+  on_boot:
+    - priority: 950  # after the I2C bus (1000), before the MCP components (900)
+      then:
+        - lambda: |-
+            mcp_tools::clean_leftovers(id(${i2c_id}), {${mcp_addrs}});
 
 script:
   # mode: queued so that mashing several dump buttons in a row runs all of

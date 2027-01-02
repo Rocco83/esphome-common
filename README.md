@@ -57,14 +57,22 @@ accept a write is a damaged register.
 Plus, for pins configured as outputs, that the real pin level matches `OLAT` —
 i.e. the drivers are still driving.
 
-**Baseline blind spot:** if a chip is already in a bad state at the first check,
-that state becomes the reference and drift never fires. The absolute invariants
-have no such weakness, which is why both kinds exist.
+**Baseline blind spot:** the baseline is only taken from a chip that passes the
+absolute invariants. A wrong `IODIR`, `GPPU` or `GPINTEN` at the first check, with
+the invariants fine, still becomes the reference.
 
 **What "clean" does NOT cover:** whether the GPIO register still tracks the
 physical pins. A chip can report every register correctly and still have a
 frozen GPIO. Use `gpio_moving()` for a hint, or ground a pin and read it back
 for proof.
+
+## Clean-up at boot
+
+An ESP reboot does not reset the chips unless their RESET pin is wired, so values
+left by an old glitch stay. `mcp_tools.yaml` runs `clean_leftovers()` on every
+chip in `mcp_addrs` after the I2C bus starts and before the MCP components do. It
+sets `IPOL`, `GPINTEN`, `DEFVAL`, `INTCON` and `IOCON` back to 0, writing only what
+is not 0. `IODIR`, `GPPU` and `OLAT` are left alone: changing them moves real pins.
 
 ## Repair
 

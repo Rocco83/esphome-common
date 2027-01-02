@@ -34,6 +34,37 @@ inline void byte_to_bin(uint8_t v, char *buf) {
   buf[8] = '\0';
 }
 
+// Clear what an earlier glitch left in registers that should be 0 at start.
+// Such values survive an ESP reboot when the RESET pin is not wired. Run it before the
+// MCP components set up (mcp_tools.yaml does), so it never touches their
+// settings. Writes only what is not 0; IODIR/GPPU/OLAT are left alone, as
+// changing those would move real pins.
+inline void clean_leftovers(esphome::i2c::I2CBus *bus, const std::vector<uint8_t> &addrs) {
+  static const struct { uint8_t reg; const char *name; } REGS[] = {
+      {0x02, "IPOLA"},   {0x03, "IPOLB"},   {0x04, "GPINTENA"}, {0x05, "GPINTENB"},
+      {0x06, "DEFVALA"}, {0x07, "DEFVALB"}, {0x08, "INTCONA"},  {0x09, "INTCONB"},
+      {0x0A, "IOCON"},
+  };
+  for (uint8_t addr : addrs) {
+    esphome::i2c::I2CDevice dev;
+    dev.set_i2c_bus(bus);
+    dev.set_i2c_address(addr);
+    for (const auto &r : REGS) {
+      uint8_t was = 0, back = 0xFF;
+      if (dev.read_register(r.reg, &was, 1) != esphome::i2c::ERROR_OK) {
+        ESP_LOGW("mcp_clean", "0x%02X %s: read failed", addr, r.name);
+        continue;
+      }
+      if (was == 0) continue;
+      const uint8_t zero = 0;
+      const bool ok = dev.write_register(r.reg, &zero, 1) == esphome::i2c::ERROR_OK &&
+                      dev.read_register(r.reg, &back, 1) == esphome::i2c::ERROR_OK && back == 0;
+      ESP_LOGW("mcp_clean", "0x%02X %s was %02X -> %s", addr, r.name, was,
+               ok ? "cleared" : "CLEAR FAILED (suspect hardware)");
+    }
+  }
+}
+
 // Full MCP23017 register dump, A/B side by side.
 // Assumes IOCON.BANK = 0 (power-on default, and what ESPHome uses).
 inline void dump_mcp23017(esphome::i2c::I2CBus *bus, uint8_t addr) {
@@ -166,9 +197,9 @@ static const char *const TAG_HEALTH = "mcp_health";
 //     sight and compared from then on, so no project-specific expected values
 //     need to be configured.
 //
-// Note the baseline's weakness: if a chip is already in a bad state at the
-// first check, that state becomes the reference. The absolute invariants above
-// have no such blind spot, which is why both kinds exist.
+// The baseline is only taken from a chip that passes the absolute invariants.
+// Remaining blind spot: a wrong IODIR/GPPU/GPINTEN at the first check, with the
+// invariants fine, still becomes the reference.
 class McpHealth {
  public:
   // One chip. Appends "0xNN:<issues> " to detail; true if anomalous.
@@ -180,7 +211,11 @@ class McpHealth {
     if (!read_(bus, addr, r)) {
       issues = "NACK ";
     } else {
-      if (!c.seen) {
+      // never take the baseline from a chip already failing the invariants
+      // (0x24 stuck at 0x48 on every register, 2026-12)
+      const bool sane = !(r.ipol_a || r.ipol_b || r.defval_a || r.defval_b) &&
+                        r.iocon == r.iocon_b;
+      if (!c.seen && sane) {
         c.seen = true;
         c.base = r;
         ESP_LOGI(TAG_HEALTH, "0x%02X baseline IODIR A=%02X B=%02X IOCON=%02X GPPU A=%02X B=%02X",
@@ -202,24 +237,26 @@ class McpHealth {
       }
 
       // --- drift from baseline ---
-      if (r.iodir_a != c.base.iodir_a || r.iodir_b != c.base.iodir_b) {
-        snprintf(buf, sizeof(buf), "IODIR A=%02X>%02X,B=%02X>%02X ",
-                 c.base.iodir_a, r.iodir_a, c.base.iodir_b, r.iodir_b);
-        issues += buf;
-      }
-      if (r.iocon != c.base.iocon) {
-        snprintf(buf, sizeof(buf), "IOCON %02X>%02X ", c.base.iocon, r.iocon);
-        issues += buf;
-      }
-      if (r.gppu_a != c.base.gppu_a || r.gppu_b != c.base.gppu_b) {
-        snprintf(buf, sizeof(buf), "GPPU A=%02X>%02X,B=%02X>%02X ",
-                 c.base.gppu_a, r.gppu_a, c.base.gppu_b, r.gppu_b);
-        issues += buf;
-      }
-      if (r.gpinten_a != c.base.gpinten_a || r.gpinten_b != c.base.gpinten_b) {
-        snprintf(buf, sizeof(buf), "GPINTEN A=%02X>%02X,B=%02X>%02X ",
-                 c.base.gpinten_a, r.gpinten_a, c.base.gpinten_b, r.gpinten_b);
-        issues += buf;  // a bit that will not take a write is a damaged register
+      if (c.seen) {
+        if (r.iodir_a != c.base.iodir_a || r.iodir_b != c.base.iodir_b) {
+          snprintf(buf, sizeof(buf), "IODIR A=%02X>%02X,B=%02X>%02X ",
+                   c.base.iodir_a, r.iodir_a, c.base.iodir_b, r.iodir_b);
+          issues += buf;
+        }
+        if (r.iocon != c.base.iocon) {
+          snprintf(buf, sizeof(buf), "IOCON %02X>%02X ", c.base.iocon, r.iocon);
+          issues += buf;
+        }
+        if (r.gppu_a != c.base.gppu_a || r.gppu_b != c.base.gppu_b) {
+          snprintf(buf, sizeof(buf), "GPPU A=%02X>%02X,B=%02X>%02X ",
+                   c.base.gppu_a, r.gppu_a, c.base.gppu_b, r.gppu_b);
+          issues += buf;
+        }
+        if (r.gpinten_a != c.base.gpinten_a || r.gpinten_b != c.base.gpinten_b) {
+          snprintf(buf, sizeof(buf), "GPINTEN A=%02X>%02X,B=%02X>%02X ",
+                   c.base.gpinten_a, r.gpinten_a, c.base.gpinten_b, r.gpinten_b);
+          issues += buf;  // a bit that will not take a write is a damaged register
+        }
       }
 
       // output pins (IODIR=0): real pin level must match the latch
